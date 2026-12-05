@@ -33,8 +33,82 @@ client cert.
    mv leaf.key client.key
    ```
 
-macOS/Linux: the equivalent identity ships with the Control Center app bundle / can be recovered the
-same way from a running process.
+## macOS example
 
-> This is exactly the "users supply their own cert" model discussed upstream. If Elgato publishes a
-> documented client identity, this step goes away.
+### Prerequisites
+
+- **Elgato Control Center** installed (available free on the [Mac App Store](https://apps.apple.com/us/app/elgato-control-center/id1498933579))
+- **openssl** — included with macOS (verify with `openssl version` in Terminal)
+
+### Steps
+
+Open Terminal and run the following commands one at a time.
+
+1. Set a shortcut to the PKI folder inside the app bundle
+
+```bash
+PKI="/Applications/ControlCenter.app/Contents/Resources/ControlCenterSDK_ControlCenterSDK.bundle/Contents/Resources/pki_Key_Light_Air_Mk2"
+```
+
+Verify the files are there:
+
+```bash
+ls "$PKI"
+# Should show: intermediate.crt.pem  intermediate.key.pem  root.crt.pem
+```
+
+2. Generate a new private key for your client cert
+
+```bash
+openssl ecparam -name prime256v1 -genkey -noout -out client.key
+```
+
+3. Generate a certificate signing request (CSR)
+
+```bash
+openssl req -new -key client.key -out client.csr \
+  -subj "/C=US/ST=California/O=Corsair Memory, Inc./CN=ElgatoLightsClient"
+```
+
+4. Sign the CSR with the Elgato intermediate CA
+
+```bash
+openssl x509 -req -in client.csr \
+  -CA "$PKI/intermediate.crt.pem" \
+  -CAkey "$PKI/intermediate.key.pem" \
+  -CAcreateserial -CAserial ./intermediate.srl \
+  -out client.crt.pem \
+  -days 3650 -sha256
+```
+
+5. Build the certificate chain
+
+```bash
+cat client.crt.pem "$PKI/intermediate.crt.pem" > client-chain.pem
+```
+
+6. Verify everything looks correct
+
+```bash
+openssl verify -CAfile <(cat "$PKI/intermediate.crt.pem" "$PKI/root.crt.pem") client.crt.pem
+# Should output: client.crt.pem: OK
+```
+
+7. Copy the files to the integration's certs directory
+
+```bash
+cp client-chain.pem client.key /path/to/homeassistant/custom_components/elgato_mk2/certs/
+```
+
+Replace `/path/to/homeassistant` with the path to your HA config directory (commonly `~/.homeassistant`).
+
+### Result
+
+You should now have two files in the `certs/` folder:
+
+| File | Description |
+|------|-------------|
+| `client-chain.pem` | Your client certificate followed by the Elgato intermediate CA |
+| `client.key` | The private key matching your client certificate |
+
+The other files produced during these steps (`client.csr`, `client.crt.pem`, `intermediate.srl`) are not needed by the integration and can be discarded.
